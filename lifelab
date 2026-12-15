@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$(readlink -f "$0")")"
+umask 077
+if [ ! -f build/portable.so ] || [ kernel.cpp -nt build/portable.so ]; then
+    mkdir -p build
+    g++ -O3 -std=c++17 -fPIC -shared kernel.cpp -o build/portable.so.$$
+    mv build/portable.so.$$ build/portable.so
+fi
+exec python3 "$PWD/lab.py" "$@"

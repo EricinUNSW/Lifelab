@@ -1,0 +1,73 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LifeLab · 生命实验室</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1380px;padding:3vw;background:#0c141b;color:#e7f1f4;font:15px system-ui}header,nav,footer,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between}h1{font:600 29px system-ui;margin:0}small,label,#detail{color:#91aaba}b,#state{color:#71e5c3}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:1px;margin:24px 0;background:#263947}article,aside,main{background:#121f29;padding:16px}article strong{display:block;font:24px monospace;margin-top:8px}main,aside{min-width:0;border-radius:10px}#layout{display:grid;grid-template-columns:34% 1fr;gap:14px}button,input,select{border:1px solid #314959;border-radius:6px;background:#192e3b;color:inherit;padding:10px;font:inherit;max-width:100%}button,select{cursor:pointer}button:hover,.on{border-color:#62ddba;color:#71e5c3}input{min-width:60px;flex:1}#list{height:455px;overflow:auto;margin:12px 0}#list button{text-align:left;width:100%;margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:14px monospace}canvas{width:100%;background:#091016;display:block;margin:18px 0;border-radius:7px}#title,#detail{overflow-wrap:anywhere;font:15px monospace;line-height:1.7}#play{background:#79dfbf;color:#0c2226}footer{margin-top:18px}input[type=range]{accent-color:#79dfbf}@media(max-width:760px){#layout{display:flex;flex-direction:column}#list{height:144px}article strong{font-size:19px}}
+</style>
+<header><h1><b>⠿</b> LifeLab <small> / 生命实验室</small></h1><span id="state">读取中</span></header>
+<section id="stats"></section>
+<div id="layout"><aside><nav><select id="group"><option value="reactions">碰撞反应</option><option value="units">独立部件</option><option value="objects">全部布局</option><option value="absorbers">吸收器</option><option value="loops">同码返回</option><option value="chains">反应链</option><option value="candidates">候选</option></select><input id="query" placeholder="编码或 ID"><button id="find">查找</button></nav>
+<div id="list"></div><nav><button id="prev">上一页</button><span id="num"></span><button id="next">下一页</button><button id="reload">刷新</button></nav></aside>
+<main><div id="title"></div><div id="detail"></div><canvas width="1000" height="570" id="view"></canvas><div class="bar"><button id="play">播放</button><button id="step">+1</button><input type="range" id="seek" min="0" value="0"><span id="gen"></span><button id="save">导出 RLE</button></div></main></div>
+<footer><small id="info"></small><small> B3/S23 · 有限代回放 · 同码不保证原位恢复</small></footer>
+<script>
+const $=id=>document.getElementById(id),ctx=$('view').getContext('2d')
+let offset=0,frames=[],t=0,playing=false,item,scale,cx,cy,serial=0
+async function statusNow(){
+ try{let x=await (await fetch('/status')).json()
+ $('state').textContent=x.worker?'● 搜索中 · PID '+x.worker:'○ 搜索已停止'
+ $('stats').replaceChildren()
+ for(let [k,v] of Object.entries({'初始图案':x.soups,'布局':x.objects,'部件':x.units,'有效碰撞':x.seen,'反应记录':x.reactions,'反应链':x.chains,'待复验候选':x.pending})){
+ let a=document.createElement('article'),s=document.createElement('strong');a.textContent=k;s.textContent=v.toLocaleString();a.append(s);$('stats').append(a)}
+ $('info').textContent='反应已验 '+x.verified+' · 待验 '+x.waiting+' · 未通过 '+x.invalid+' · '+new Date().toLocaleTimeString()
+ }catch{$('state').textContent='连接中断，数值可能过期'}}
+function evolve(f){
+ const counts=new Map(),alive=new Set(f.map(String)),next=[]
+ for(let [x,y] of f)for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)if(a||b){let k=[x+a,y+b].join();counts.set(k,(counts.get(k)||0)+1)}
+ for(let [k,n] of counts)if(n===3||n===2&&alive.has(k))next.push(k.split(',').map(Number))
+ return next
+}
+function draw(){
+ if(!frames.length)return
+ ctx.clearRect(0,0,1000,570);ctx.fillStyle='#72e4be'
+ for(const [x,y] of frames[t])ctx.fillRect(500+(x-cx-.5)*scale,285+(y-cy-.5)*scale,Math.max(1,scale*.91),Math.max(1,scale*.91))
+ $('seek').value=t;$('gen').textContent=t+' / '+(frames.length-1)+' 代 · '+frames[t].length+' 细胞'
+}
+function pause(){playing=false;$('play').textContent='播放'}
+function choose(r,b){
+ pause();item=r;frames=[r.initial];t=0
+ document.querySelectorAll('.on').forEach(x=>x.classList.remove('on'));b.classList.add('on')
+ $('title').textContent=r.title;$('detail').textContent=r.detail
+ let l=Infinity,h=-Infinity,u=Infinity,d=-Infinity
+ for(let i=0;i<=r.steps;i++){
+ if(i)frames.push(evolve(frames[i-1]))
+ for(let [x,y] of frames[i]){l=Math.min(l,x);h=Math.max(h,x);u=Math.min(u,y);d=Math.max(d,y)}
+ }
+ cx=(l+h)/2;cy=(u+d)/2;scale=Math.min(955/(h-l+2),530/(d-u+2),56)
+ $('seek').max=frames.length-1;draw()
+}
+async function load(reset=false){
+ if(reset)offset=0
+ let n=++serial,rows=await (await fetch('/items?'+new URLSearchParams({group:$('group').value,offset,q:$('query').value}))).json()
+ if(n!==serial)return
+ $('list').replaceChildren();$('num').textContent=1+offset/16;$('next').disabled=rows.length<16;$('prev').disabled=!offset
+ for(let r of rows){let b=document.createElement('button');b.textContent=r.title;b.onclick=()=>choose(r,b);$('list').append(b)}
+ if(rows.length)$('list').firstChild.click()
+ else{pause();item=null;frames=[];ctx.clearRect(0,0,1000,570);$('title').textContent='暂无匹配记录';$('detail').textContent=$('gen').textContent=''}
+}
+$('save').onclick=()=>{
+ if(!item)return
+ let f=item.initial,x=f.map(p=>p[0]),y=f.map(p=>p[1]),l=Math.min(...x),u=Math.min(...y),w=Math.max(...x)-l+1,h=Math.max(...y)-u+1
+ let rows=Array.from({length:h},()=>Array(w).fill('b'))
+ f.forEach(([i,j])=>rows[j-u][i-l]='o')
+ let data='x = '+w+', y = '+h+', rule = B3/S23\n'+rows.map(r=>r.join('')).join('$')+'!'
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=item.id+'.rle';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)
+}
+$('seek').oninput=e=>{pause();t=+e.target.value;draw()}
+$('play').onclick=()=>{if(!item)return;if(playing)return pause();if(t===frames.length-1)t=0;playing=true;$('play').textContent='暂停'}
+$('step').onclick=()=>{pause();if(item){t=(t+1)%frames.length;draw()}}
+setInterval(()=>{if(playing){if(t+1<frames.length){t++;draw()}else pause()}},70)
+$('prev').onclick=()=>{offset-=16;load()};$('next').onclick=()=>{offset+=16;load()}
+$('find').onclick=$('group').onchange=$('reload').onclick=()=>load(true)
+$('query').onkeydown=e=>{if(e.key==='Enter')load(true)}
+statusNow();setInterval(statusNow,5000);load()
+</script></html>
