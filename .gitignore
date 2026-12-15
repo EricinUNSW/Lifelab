@@ -1,0 +1,10 @@
+build/
+data/
+*.sqlite*
+*.db
+__pycache__/
+*.csv
+*.tar.gz
+*.zip
+*.log
+config.json
